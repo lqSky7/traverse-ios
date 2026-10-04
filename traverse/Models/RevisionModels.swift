@@ -18,57 +18,19 @@ struct Revision: Codable, Identifiable {
     let problem: RevisionProblem
     let solve: RevisionSolve?
     
+    private static let dateOnly: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
     var scheduledDate: Date {
-        // Try multiple date formats since backend may return different formats
-        let formatters: [DateFormatter] = {
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            
-            let isoBasic = ISO8601DateFormatter()
-            isoBasic.formatOptions = [.withInternetDateTime]
-            
-            // Custom formatter for date-only format like "2024-12-28"
-            let dateOnly = DateFormatter()
-            dateOnly.dateFormat = "yyyy-MM-dd"
-            dateOnly.timeZone = TimeZone(identifier: "UTC")
-            
-            // Full datetime with timezone
-            let fullDateTime = DateFormatter()
-            fullDateTime.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSZ"
-            fullDateTime.timeZone = TimeZone(identifier: "UTC")
-            
-            return [dateOnly, fullDateTime]
-        }()
-        
-        // Try ISO8601 first (handles most cases)
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = iso.date(from: scheduledFor) {
-            return date
-        }
-        
-        // Try without fractional seconds
-        let isoBasic = ISO8601DateFormatter()
-        isoBasic.formatOptions = [.withInternetDateTime]
-        if let date = isoBasic.date(from: scheduledFor) {
-            return date
-        }
-        
-        // Try other formats
-        for formatter in formatters {
-            if let date = formatter.date(from: scheduledFor) {
-                return date
-            }
-        }
-        
-        return Date()
+        ActivityTimestamp.date(from: scheduledFor) ?? Self.dateOnly.date(from: scheduledFor) ?? Date()
     }
-    
-    var completedDate: Date? {
-        guard let completedAt = completedAt else { return nil }
-        return ISO8601DateFormatter().date(from: completedAt)
-    }
-    
+
+    var completedDate: Date? { ActivityTimestamp.date(from: completedAt) }
+
     var isCompleted: Bool {
         completedAt != nil
     }

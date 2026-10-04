@@ -17,9 +17,8 @@ struct RingProgress: Codable, Equatable {
     let solves: Int
     let revisions: Int
 
-    /// The goals *today's* rings are measured against. These are the values the
-    /// day was opened with, so they can differ from `configuredGoals` after the
-    /// user edits the goals mid-day — a change applies from tomorrow.
+    /// The goals today's rings are measured against. Goal saves update today
+    /// without altering historical days or an earned closure timestamp.
     let solveGoal: Int
     let revisionGoal: Int
 

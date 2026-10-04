@@ -272,13 +272,10 @@ struct RevisionsView: View {
         
         loadTask = Task {
             guard !Task.isCancelled else { return }
-            await loadStats()
-            
-            guard !Task.isCancelled else { return }
-            await loadRevisions()
-
-            guard !Task.isCancelled else { return }
-            await loadAnalytics()
+            async let stats: Void = loadStats()
+            async let revisions: Void = loadRevisions()
+            async let analytics: Void = loadAnalytics()
+            _ = await (stats, revisions, analytics)
         }
         
         await loadTask?.value
@@ -294,6 +291,7 @@ struct RevisionsView: View {
     
     private func loadRevisions() async {
         isLoading = true
+        defer { isLoading = false }
         errorMessage = nil
         
         do {
@@ -307,6 +305,8 @@ struct RevisionsView: View {
             if notificationsEnabled {
                 await NotificationManager.shared.scheduleRevisionNotifications(for: response.revisions)
             }
+        } catch is CancellationError {
+            return
         } catch let error as NetworkError {
             errorMessage = error.errorDescription
         } catch {

@@ -4,6 +4,8 @@ import Glur
 struct SettingsView: View {
     @EnvironmentObject var authViewModel: AuthViewModel
     @ObservedObject var paletteManager = ColorPaletteManager.shared
+    @State private var subscriptionActive: Bool?
+    private var isPro: Bool { subscriptionActive ?? (authViewModel.currentUser?.isSubscriptionActive == true) }
     @State private var showingEditProfile = false
     @State private var showingChangePassword = false
     @State private var showingDeleteAccount = false
@@ -77,6 +79,7 @@ struct SettingsView: View {
                                     
                                     Spacer()
                                 }
+                                .padding(.trailing, isPro ? 96 : 0)
                                 .padding(.bottom, 12)
 
                                 Spacer()
@@ -111,6 +114,18 @@ struct SettingsView: View {
                             .padding(16)
                         }
                         .frame(maxWidth: .infinity)
+                        .overlay(alignment: .topTrailing) {
+                            if isPro {
+                                Text("PRO")
+                                    .font(.system(size: 44, weight: .black, design: .rounded))
+                                    .italic()
+                                    .foregroundStyle(paletteManager.selectedPalette.primary)
+                                    .rotationEffect(.degrees(12))
+                                    .padding(.trailing, 18)
+                                    .padding(.top, 12)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .padding(.horizontal)
                     }
                     
@@ -132,6 +147,12 @@ struct SettingsView: View {
                 .padding(.vertical)
             }
             .navigationTitle("User")
+            .task(id: authViewModel.currentUser?.id) {
+                subscriptionActive = nil
+                if let status = try? await NetworkService.shared.getSubscriptionStatus(), !Task.isCancelled {
+                    subscriptionActive = status.isSubscriptionActive
+                }
+            }
             .toolbarScrollMinimization()
             .sheet(isPresented: $showingEditProfile) {
                 ProfileEditView()

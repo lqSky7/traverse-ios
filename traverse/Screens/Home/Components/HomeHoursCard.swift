@@ -74,9 +74,9 @@ struct BestSolvingHoursCard: View {
     }
 
     var body: some View {
+        let buckets = self.buckets
         // Chart marks share the same buckets and summaries instead of each
         // scanning and parsing the entire solve history for their colour.
-        let buckets = self.buckets
         let peakHour = buckets.filter { $0.count > 0 }.max { $0.count < $1.count }
         let fastestHour = buckets
             .filter { $0.count >= Self.minimumSamplesForFastestHour && $0.averageSeconds > 0 }

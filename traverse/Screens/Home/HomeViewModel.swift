@@ -21,6 +21,7 @@ class HomeViewModel: ObservableObject {
     /// 28-day window, while the weekly-activity card only needs 7 days, so the
     /// two views filter the same list differently rather than each keeping
     /// their own copy.
+    private var successfulLoads = 0
     private var allRevisions: [Revision] = []
 
     /// How many solves the *home feed* pulls on refresh.
@@ -37,7 +38,7 @@ class HomeViewModel: ObservableObject {
 
     init() {
         // Load persisted data immediately if available
-        if DataManager.shared.hasData {
+        do {
             self.userStats = DataManager.shared.userStats
             self.submissionStats = DataManager.shared.submissionStats
             self.solveStats = DataManager.shared.solveStats
@@ -50,186 +51,107 @@ class HomeViewModel: ObservableObject {
         }
     }
 
-    func loadData(username: String, forceRefresh: Bool = false) async {
-        let callID = Int.random(in: 1000...9999)
-        let startTime = Date()
-        print("[HomeViewModel] #\(callID) loadData START username=\(username) forceRefresh=\(forceRefresh) thread=\(Thread.isMainThread ? "main" : "bg")")
-
-        // 1. Check if we can use cached data first (zero network roundtrips)
+    func loadData(username: String = "", forceRefresh: Bool = false) async {
+        guard !isLoading else { return }
         if !forceRefresh && DataManager.shared.isCacheFresh {
-            print("[HomeViewModel] #\(callID) using cached data (cache is fresh)")
-            await MainActor.run {
-                if self.userStats == nil { self.userStats = DataManager.shared.userStats }
-                if self.submissionStats == nil { self.submissionStats = DataManager.shared.submissionStats }
-                if self.solveStats == nil { self.solveStats = DataManager.shared.solveStats }
-                if self.achievementStats == nil { self.achievementStats = DataManager.shared.achievementStats }
-                if self.recentSolves == nil { self.recentSolves = DataManager.shared.recentSolves }
-                if self.todayRevisions.isEmpty { self.todayRevisions = DataManager.shared.todayRevisions }
-                if self.completedRevisions.isEmpty { self.completedRevisions = DataManager.shared.completedRevisions }
-                if self.revisionScore == nil { self.revisionScore = DataManager.shared.revisionScore }
-                if self.frozenDates.isEmpty { self.frozenDates = DataManager.shared.frozenDates }
-                self.rebuildLoadBreakdown()
-                isLoading = false
-            }
-            // Update widgets with cached data
-            if let userStats = self.userStats?.stats {
-                updateWidgets(userStats: userStats, recentSolve: self.recentSolves?.first, revisions: self.todayRevisions)
-            }
-            print("[HomeViewModel] #\(callID) loadData END (cached path) elapsed=\(Date().timeIntervalSince(startTime))s")
+            rebuildLoadBreakdown()
             return
         }
-        print("[HomeViewModel] #\(callID) cache stale or forced - fetching from network")
-        await MainActor.run {
-            isLoading = true
-            errorMessage = nil
+        isLoading = true
+        successfulLoads = 0
+        errorMessage = nil
+        defer { isLoading = false }
+        // Every section publishes its own result. A profile or optional section
+        // failing cannot discard successful stats, revisions or solve history.
+        async let user: Void = loadUserStats(username: username)
+        async let submissions: Void = loadSubmissionStats()
+        async let solves: Void = loadSolves()
+        async let achievements: Void = loadAchievements()
+        async let revisions: Void = loadTodayRevisions()
+        async let history: Void = loadRevisionHistory()
+        async let freezes: Void = loadFreezes()
+        async let score: Void = loadScore()
+        _ = await (user, submissions, solves, achievements, revisions, history, freezes, score)
+        guard !Task.isCancelled else { return }
+        if userStats == nil && solveStats == nil && recentSolves == nil && submissionStats == nil && achievementStats == nil && revisionScore == nil {
+            errorMessage = "Couldn't load your activity. Pull down to try again."
         }
-
-        // 2. Incremental solves optimization:
-        // If we already have cached solves on disk, we only need the latest ~15 solves to catch up
-        // rather than re-downloading all 60 heavy records with AI blobs over mobile networks.
-        // DataManager.shared.mergeAndPersistSolves will deduplicate and merge into our local cache.
-        let solveFetchLimit = (DataManager.shared.recentSolves?.isEmpty == false) ? 15 : Self.homeSolveLimit
-
-        // 3. Parallel fetch wave:
-        async let freezeDatesTask = try? NetworkService.shared.getUsedFreezeDates()
-        async let userStatsTask = NetworkService.shared.getUserStats(username: username)
-        async let submissionStatsTask = NetworkService.shared.getSubmissionStats()
-        async let solveStatsTask = NetworkService.shared.getSolveStats()
-        async let achievementStatsTask = NetworkService.shared.getAchievementStats()
-        async let revisionsTask = NetworkService.shared.getRevisions(upcoming: true, limit: 50)
-        async let completedRevisionsTask = NetworkService.shared.getGroupedRevisions(includeCompleted: true)
-        async let scoreTask = try? NetworkService.shared.getRevisionScore()
-        async let solvesTask = NetworkService.shared.getSolves(limit: solveFetchLimit)
-
-        let networkStart = Date()
-        let lightData: (UserStats, SubmissionStats, SolveStats, AchievementStats, RevisionsResponse, GroupedRevisionsResponse, RevisionScoreResponse?)
-        do {
-            lightData = try await (
-                userStatsTask,
-                submissionStatsTask,
-                solveStatsTask,
-                achievementStatsTask,
-                revisionsTask,
-                completedRevisionsTask,
-                scoreTask
-            )
-        } catch let error where error is CancellationError {
-            print("[HomeViewModel] #\(callID) loadData CANCELLED during light wave elapsed=\(Date().timeIntervalSince(startTime))s")
-            await MainActor.run { isLoading = false }
-            return
-        } catch {
-            print("[HomeViewModel] #\(callID) loadData FAILED elapsed=\(Date().timeIntervalSince(startTime))s error=\(error)")
-            await MainActor.run {
-                errorMessage = error.localizedDescription
-                isLoading = false
-            }
-            return
+        if successfulLoads == 9 {
+            DataManager.shared.lastFetchTimestamp = Date()
         }
-
-        let (userStats, submissionStats, solveStats, achievementStats, revisionsResponse, completedRevisionsResponse, scoreResult) = lightData
-        print("[HomeViewModel] #\(callID) light wave completed elapsed=\(Date().timeIntervalSince(networkStart))s revisions=\(revisionsResponse.revisions.count) scoreOK=\(scoreResult != nil)")
-
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-
-        // Filter for today + overdue only (upcoming includes future dates we don't want)
-        let todayAndOverdue = revisionsResponse.revisions.filter { revision in
-            let revisionDate = calendar.startOfDay(for: revision.scheduledDate)
-            return revisionDate <= today
-        }
-
-        // Everything the server knows about, so the load card can look back 28
-        // days without a second round trip.
-        let everyRevision = completedRevisionsResponse.groups.flatMap { $0.revisions }
-
-        // Completed revisions from the last 7 days, for the weekly-activity card.
-        let sevenDaysAgo = calendar.date(byAdding: .day, value: -7, to: today) ?? today
-        let recentCompletedRevisions = everyRevision.filter { revision in
-            guard let completedDate = ActivityTimestamp.date(from: revision.completedAt) else { return false }
-            return completedDate >= sevenDaysAgo
-        }
-
-        await MainActor.run {
-            self.userStats = userStats
-            self.submissionStats = submissionStats
-            self.solveStats = solveStats
-            self.achievementStats = achievementStats
-            self.todayRevisions = todayAndOverdue
-            self.completedRevisions = recentCompletedRevisions
-            self.allRevisions = everyRevision
-            if let scoreResult = scoreResult {
-                self.revisionScore = scoreResult
-            }
-            self.rebuildLoadBreakdown()
-            // Light data is on screen; the solves wave below can take its time.
-            isLoading = false
-        }
-        
-        if let freezeDatesResult = await freezeDatesTask {
-            let datesSet = Set(freezeDatesResult.freezeDates)
-            await MainActor.run { self.frozenDates = datesSet }
-            DataManager.shared.frozenDates = datesSet
-        }
-        print("[HomeViewModel] #\(callID) published light data to @Published properties")
-
-        // Update DataManager cache
-        DataManager.shared.userStats = userStats
-        DataManager.shared.submissionStats = submissionStats
-        DataManager.shared.solveStats = solveStats
-        DataManager.shared.achievementStats = achievementStats
-        DataManager.shared.todayRevisions = todayAndOverdue
-        DataManager.shared.completedRevisions = recentCompletedRevisions
-        if let scoreResult = scoreResult {
-            DataManager.shared.revisionScore = scoreResult
-        }
-
-        // Update timestamp
-        DataManager.shared.lastFetchTimestamp = Date()
-
-        // Persist the data
-        let persistStart = Date()
         DataManager.shared.persistData()
-        print("[HomeViewModel] #\(callID) persistData done elapsed=\(Date().timeIntervalSince(persistStart))s")
-
-        // Update widgets - send exactly what we want to display (today + overdue)
-        let widgetStart = Date()
-        updateWidgets(userStats: userStats.stats, recentSolve: self.recentSolves?.first, revisions: todayAndOverdue)
-        print("[HomeViewModel] #\(callID) updateWidgets done elapsed=\(Date().timeIntervalSince(widgetStart))s")
-
-        // --- Second wave: solves.
-        //
-        // Failure here is deliberately non-fatal. The charts fall back to the
-        // shared persisted cache, which is strictly larger than one page
-        // anyway, so a dropped request degrades nothing but freshness.
-        let solvesStart = Date()
-        do {
-            let solvesResponse = try await solvesTask
-            let mergedSolves = DataManager.shared.mergeAndPersistSolves(solvesResponse.solves)
-            print("[HomeViewModel] #\(callID) solves wave done elapsed=\(Date().timeIntervalSince(solvesStart))s fetched=\(solvesResponse.solves.count) merged=\(mergedSolves.count)")
-
-            await MainActor.run {
-                self.recentSolves = mergedSolves
-                self.rebuildLoadBreakdown()
-            }
-            updateWidgets(userStats: userStats.stats, recentSolve: mergedSolves.first, revisions: todayAndOverdue)
-        } catch let error where error is CancellationError {
-            print("[HomeViewModel] #\(callID) solves wave cancelled")
-        } catch {
-            print("[HomeViewModel] #\(callID) solves wave FAILED (non-fatal): \(error)")
+        if let stats = userStats?.stats {
+            updateWidgets(userStats: stats, recentSolve: recentSolves?.first, revisions: todayRevisions)
         }
-
-        // Check if solved today and end live activity if needed
         DataManager.shared.checkSolvedTodayAndEndActivity()
+    }
 
-        // Trigger app updates & toast check
-        let toastStart = Date()
-        await AchievementToastManager.shared.syncAppOpenUpdates()
-        print("[HomeViewModel] #\(callID) syncAppOpenUpdates done elapsed=\(Date().timeIntervalSince(toastStart))s")
+    private func loadUserStats(username: String) async {
+        guard let data = try? await NetworkService.shared.getUserStats(username: username), !Task.isCancelled else { return }
+        successfulLoads += 1
+        userStats = data
+        DataManager.shared.userStats = data
+    }
 
-        await MainActor.run {
-            isLoading = false
+    private func loadSubmissionStats() async {
+        guard let data = try? await NetworkService.shared.getSubmissionStats(), !Task.isCancelled else { return }
+        successfulLoads += 1
+        submissionStats = data
+        DataManager.shared.submissionStats = data
+    }
+
+    private func loadSolves() async {
+        async let stats = try? NetworkService.shared.getSolveStats()
+        let limit = DataManager.shared.recentSolves?.isEmpty == false ? 15 : Self.homeSolveLimit
+        if let data = try? await NetworkService.shared.getSolves(limit: limit), !Task.isCancelled {
+            successfulLoads += 1
+            recentSolves = DataManager.shared.mergeAndPersistSolves(data.solves)
+            rebuildLoadBreakdown()
         }
-        print("[HomeViewModel] #\(callID) loadData END totalElapsed=\(Date().timeIntervalSince(startTime))s")
+        if let data = await stats, !Task.isCancelled {
+            successfulLoads += 1
+            solveStats = data
+            DataManager.shared.solveStats = data
+        }
+    }
+
+    private func loadAchievements() async {
+        guard let data = try? await NetworkService.shared.getAchievementStats(), !Task.isCancelled else { return }
+        successfulLoads += 1
+        achievementStats = data
+        DataManager.shared.achievementStats = data
+    }
+
+    private func loadTodayRevisions() async {
+        guard let data = try? await NetworkService.shared.getRevisions(upcoming: true, limit: 50), !Task.isCancelled else { return }
+        let today = Calendar.current.startOfDay(for: Date())
+        successfulLoads += 1
+        todayRevisions = data.revisions.filter { Calendar.current.startOfDay(for: $0.scheduledDate) <= today }
+        DataManager.shared.todayRevisions = todayRevisions
+    }
+
+    private func loadRevisionHistory() async {
+        guard let data = try? await NetworkService.shared.getGroupedRevisions(includeCompleted: true), !Task.isCancelled else { return }
+        successfulLoads += 1
+        allRevisions = data.groups.flatMap { $0.revisions }
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Calendar.current.startOfDay(for: Date())) ?? Date()
+        completedRevisions = allRevisions.filter { ($0.completedDate ?? .distantPast) >= cutoff }
+        DataManager.shared.completedRevisions = completedRevisions
+        rebuildLoadBreakdown()
+    }
+
+    private func loadFreezes() async {
+        guard let data = try? await NetworkService.shared.getUsedFreezeDates(), !Task.isCancelled else { return }
+        successfulLoads += 1
+        frozenDates = Set(data.freezeDates)
+        DataManager.shared.frozenDates = frozenDates
+    }
+
+    private func loadScore() async {
+        guard let data = try? await NetworkService.shared.getRevisionScore(), !Task.isCancelled else { return }
+        successfulLoads += 1
+        revisionScore = data
+        DataManager.shared.revisionScore = data
     }
 
     /// Recomputes the training-load card from whatever revisions and solves are

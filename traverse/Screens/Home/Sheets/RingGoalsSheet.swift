@@ -9,8 +9,7 @@ import SwiftUI
 ///
 /// The save is explicit rather than per-tap. Two steppers that each fire a
 /// request would send a burst of partial updates while the user is still
-/// deciding, and the server's "a change applies from tomorrow" rule means the
-/// intermediate values are not just noisy, they are wrong.
+/// deciding, and each intermediate change would move today's targets.
 struct RingGoalsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var ringsManager = RingsManager.shared
@@ -29,8 +28,7 @@ struct RingGoalsSheet: View {
     }
 
     /// True when the chosen values differ from the goals today is being measured
-    /// against. That is the case worth explaining, because the rings will not
-    /// move until tomorrow.
+    /// against. The note explains that saving updates today immediately.
     private var differsFromToday: Bool {
         solveGoal != ringsManager.progress.solveGoal
             || revisionGoal != ringsManager.progress.revisionGoal
@@ -70,7 +68,7 @@ struct RingGoalsSheet: View {
                     }
 
                     if differsFromToday && hasChanges {
-                        tomorrowNote
+                        goalChangeNote
                     }
                 }
                 .padding(20)
@@ -219,14 +217,13 @@ struct RingGoalsSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private var tomorrowNote: some View {
+    private var goalChangeNote: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "info.circle")
                 .foregroundStyle(.secondary)
 
-            Text("Today's rings keep the goals they were opened with. A change applies "
-                 + "from tomorrow, so raising a goal never takes away a ring you have "
-                 + "already earned.")
+            Text("Your new goals apply to today as soon as you save. Past days and "
+                 + "rings you have already earned stay recorded.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

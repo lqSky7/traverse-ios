@@ -20,9 +20,7 @@ final class RingsManager: ObservableObject {
     /// Today's rings. Seeded from the cache, replaced by the server.
     @Published private(set) var progress: RingProgress
 
-    /// The goals the sheet edits. Kept separate from `progress` because the
-    /// sheet must show what the user *set*, which can differ from the goals
-    /// today is being measured against after a mid-day change.
+    /// The saved goals edited by the sheet and applied to today's progress.
     @Published private(set) var goals: RingGoals
 
     /// Set when a save fails, so the sheet can say so and revert its optimistic
@@ -32,6 +30,8 @@ final class RingsManager: ObservableObject {
     private let cacheKey = "ringProgressCache"
     private let goalsKey = "ringGoalsCache"
     private var isFetching = false
+    private var goalsRevision = 0
+    private var isSaving = false
 
     private init() {
         let cachedGoals: RingGoals = Self.readCache(key: goalsKey) ?? .default
@@ -54,12 +54,14 @@ final class RingsManager: ObservableObject {
     /// calls are dropped rather than queued, because the only thing an extra
     /// fetch can do is return the same numbers again.
     func refresh() async {
-        guard !isFetching else { return }
+        guard !isFetching && !isSaving else { return }
         isFetching = true
+        let revision = goalsRevision
         defer { isFetching = false }
 
         do {
             let rings = try await NetworkService.shared.getRings()
+            guard revision == goalsRevision else { return }
             apply(rings)
         } catch {
             // Deliberately silent. The cached values are still on screen and are
@@ -85,9 +87,14 @@ final class RingsManager: ObservableObject {
     ///
     /// Optimistic: the local values change first so the card and the sheet
     /// respond immediately, then the server's answer replaces them. The server
-    /// decides whether a change applies today or from tomorrow, so its response
+    /// recomputes today against the new targets, so its response
     /// is what is finally stored — the optimistic value is only a placeholder.
     func updateGoals(solveGoal: Int, revisionGoal: Int) async {
+        guard !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
+        goalsRevision += 1
+        let revision = goalsRevision
         let proposed = RingGoals(solveGoal: solveGoal, revisionGoal: revisionGoal).clamped()
         let previous = goals
 
@@ -96,9 +103,11 @@ final class RingsManager: ObservableObject {
 
         do {
             let result = try await NetworkService.shared.updateRingGoals(proposed)
+            guard revision == goalsRevision else { return }
             goals = result.goals
             apply(result.rings)
         } catch {
+            guard revision == goalsRevision else { return }
             goals = previous
             saveError = error.localizedDescription
             print("[Rings] goal save failed: \(error.localizedDescription)")
@@ -138,6 +147,7 @@ final class RingsManager: ObservableObject {
     /// Clears the device copies. Called on sign-out so the next account does not
     /// briefly see the previous user's rings.
     func clearCache() {
+        goalsRevision += 1
         UserDefaults.standard.removeObject(forKey: cacheKey)
         UserDefaults.standard.removeObject(forKey: goalsKey)
         goals = .default

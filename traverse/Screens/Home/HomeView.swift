@@ -26,7 +26,7 @@ struct HomeView: View {
     
     private var formattedDate: String {
         let formatter = DateFormatter()
-        formatter.dateFormat = "EEEE, M"
+        formatter.dateFormat = "EEEE, MMM d"
         return formatter.string(from: Date())
     }
 
@@ -179,57 +179,26 @@ struct HomeView: View {
                 NotificationsView()
             }
             .refreshable {
-                if authViewModel.currentUser == nil {
-                    try? await authViewModel.fetchCurrentUser()
-                }
-                if let username = authViewModel.currentUser?.username {
-                    // Use Task to prevent early cancellation from pull-to-refresh gesture
-                    await Task {
-                        await viewModel.loadData(username: username, forceRefresh: true)
-                    }.value
-                    await ringsManager.refresh()
-                }
-                await inbox.refreshUnreadCount()
+                async let data: Void = viewModel.loadData(forceRefresh: true)
+                async let rings: Void = ringsManager.refresh()
+                async let badge: Void = inbox.refreshUnreadCount()
+                _ = await (data, rings, badge)
             }
         }
-        .onAppear {
-            print("[HomeView] onAppear username=\(authViewModel.currentUser?.username ?? "nil")")
-            if let username = authViewModel.currentUser?.username {
-                // Set the username in shared widget data.
-                WidgetDataUpdater.shared.currentUsername = username
-                Task {
-                    await viewModel.loadData(username: username)
-                }
-            }
-            // Rings are refreshed even when the username is nil, so a session
-            // restored from the keychain still draws today's rings.
-            Task { await ringsManager.refresh() }
-            // Only the badge, not the whole inbox: the list is fetched when the
-            // sheet opens, and pulling 30 rows on every tab switch to draw a
-            // number would be wasteful.
-            Task { await inbox.refreshUnreadCount() }
+        .task {
+            async let data: Void = viewModel.loadData()
+            async let rings: Void = ringsManager.refresh()
+            async let badge: Void = inbox.refreshUnreadCount()
+            _ = await (data, rings, badge)
         }
-        .onChange(of: authViewModel.currentUser?.username) { oldUsername, newUsername in
-            print("[HomeView] onChange username \(oldUsername ?? "nil") -> \(newUsername ?? "nil")")
-            if let username = newUsername {
-                // Update the username in shared widget data.
-                WidgetDataUpdater.shared.currentUsername = username
-                Task {
-                    await viewModel.loadData(username: username)
-                }
-                Task { await ringsManager.refresh() }
-            }
+        .onChange(of: authViewModel.currentUser?.username) { _, username in
+            if let username { WidgetDataUpdater.shared.currentUsername = username }
         }
         .onReceive(NotificationCenter.default.publisher(for: .revisionCompleted)) { _ in
-            print("[HomeView] received .revisionCompleted notification, forcing refresh")
-            if let username = authViewModel.currentUser?.username {
-                Task {
-                    await viewModel.loadData(username: username, forceRefresh: true)
-                }
+            Task {
+                await viewModel.loadData(forceRefresh: true)
+                await ringsManager.refreshAfterActivity()
             }
-            // A completed revision is one of the two things that can close a
-            // ring, so the rings are re-read on the same event.
-            Task { await ringsManager.refreshAfterActivity() }
         }
         .preferredColorScheme(.dark)
     }

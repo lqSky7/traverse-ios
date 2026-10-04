@@ -26,10 +26,13 @@ private struct LazyTabContent<Content: View>: View {
             }
         }
         .onAppear {
-            if !hasAppeared {
+            if selectedTab == tag && !hasAppeared {
                 print("[MainTabView] lazily building tab \(tag)")
                 hasAppeared = true
             }
+        }
+        .onChange(of: selectedTab) { _, selected in
+            if selected == tag { hasAppeared = true }
         }
     }
 }
@@ -45,6 +48,7 @@ private enum MainTab: Int {
 }
 
 struct MainTabView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var authViewModel: AuthViewModel
     @ObservedObject var paletteManager = ColorPaletteManager.shared
     @State private var selectedTab = MainTab.home.rawValue
@@ -90,6 +94,14 @@ struct MainTabView: View {
             // safe (or once running on a non-beta OS).
             .tint(paletteManager.selectedPalette.primary)
             .overlay(AchievementToastOverlayContainer(), alignment: .top)
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    await AchievementToastManager.shared.syncAppOpenUpdates()
+                    do { try await Task.sleep(nanoseconds: 15_000_000_000) }
+                    catch { break }
+                }
+            }
             .onAppear {
                 print("[MainTabView] onAppear selectedTab=\(selectedTab)")
                 Task {
@@ -141,6 +153,14 @@ struct MainTabView: View {
             }
             .tint(paletteManager.selectedPalette.primary)
             .overlay(AchievementToastOverlayContainer(), alignment: .top)
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    await AchievementToastManager.shared.syncAppOpenUpdates()
+                    do { try await Task.sleep(nanoseconds: 15_000_000_000) }
+                    catch { break }
+                }
+            }
             .onAppear {
                 print("[MainTabView] onAppear selectedTab=\(selectedTab)")
                 Task {

@@ -7,6 +7,7 @@ import Foundation
 import Combine
 
 extension Notification.Name {
+    static let socialRequestsChanged = Notification.Name("socialRequestsChanged")
     static let revisionCompleted = Notification.Name("revisionCompleted")
 }
 
@@ -38,6 +39,7 @@ class DataManager: ObservableObject {
     @Published var revisionStats: RevisionStatsResponse?
     @Published var revisionScore: RevisionScoreResponse?
     
+    nonisolated private static let persistenceQueue = DispatchQueue(label: "com.traverse.cache-writes", qos: .utility)
     private var hasFetchedInitialData = false
     private let persistedCacheFiles = [
         "friends.json", "receivedRequests.json", "sentRequests.json",
@@ -165,28 +167,35 @@ class DataManager: ObservableObject {
         }
     }
     
-    private func saveData<T: Encodable>(_ data: T, filename: String) {
-        let encoder = JSONEncoder()
-        do {
-            let data = try encoder.encode(data)
-            let fileURL = getDocumentsDirectory().appendingPathComponent(filename)
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var writableURL = fileURL
-            try? writableURL.setResourceValues(values)
-        } catch {
-            print("Failed to save \(filename): \(error)")
+    private func saveData<T: Encodable>(_ value: T, filename: String) {
+        let fileURL = getDocumentsDirectory().appendingPathComponent(filename)
+        // Encoding and atomic file writes can be large for accounts with a long
+        // solve history. Serial background work keeps scrolling responsive and
+        // preserves ordering between saves and sign-out cleanup.
+        Self.persistenceQueue.async {
+            do {
+                let data = try JSONEncoder().encode(value)
+                try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                var writableURL = fileURL
+                try? writableURL.setResourceValues(values)
+            } catch {
+                print("Failed to save \(filename): \(error)")
+            }
         }
     }
 
     private func removePersistedCacheFiles() {
-        let fileManager = FileManager.default
-        for filename in persistedCacheFiles {
-            try? fileManager.removeItem(at: getDocumentsDirectory().appendingPathComponent(filename))
+        let directory = getDocumentsDirectory()
+        let files = persistedCacheFiles
+        Self.persistenceQueue.sync {
+            for filename in files {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(filename))
+            }
         }
     }
-    
+
     func persistData() {
         guard KeychainHelper.shared.getToken() != nil else {
             removePersistedCacheFiles()
@@ -394,6 +403,8 @@ class DataManager: ObservableObject {
         revisionStats = nil
         revisionScore = nil
         hasFetchedInitialData = false
+        lastFetchTimestamp = nil
+        frozenDates = []
 
         removePersistedCacheFiles()
     }

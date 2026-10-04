@@ -25,18 +25,18 @@ extension NetworkService {
     /// Keyset pagination: `cursor` is the id of the last row already held, so
     /// rows arriving while the user scrolls cannot shift the page boundary and
     /// cause a duplicate or a skipped notification.
-    func getNotifications(limit: Int = 30, cursor: Int? = nil) async throws -> NotificationPage {
-        var path = "/notifications?limit=\(limit)"
+    func getNotifications(limit: Int = 30, cursor: Int? = nil, afterID: Int = 0) async throws -> NotificationPage {
+        var path = "/notifications?limit=\(limit)&afterId=\(afterID)"
         if let cursor {
             path += "&cursor=\(cursor)"
         }
         return try await notificationRequest(path: path, method: "GET", body: nil)
     }
 
-    func getUnreadNotificationCount() async throws -> Int {
+    func getUnreadNotificationCount(afterID: Int = 0) async throws -> Int {
         struct Envelope: Decodable { let unreadCount: Int }
         let envelope: Envelope = try await notificationRequest(
-            path: "/notifications/unread-count",
+            path: "/notifications/unread-count?afterId=\(afterID)",
             method: "GET",
             body: nil
         )

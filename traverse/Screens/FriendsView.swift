@@ -292,6 +292,15 @@ struct FriendsView: View {
                 async let streakRequestsTask: () = streakRequestsViewModel.loadRequests()
                 _ = await (friendsTask, streaksTask, requestsTask, streakRequestsTask)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .socialRequestsChanged)) { _ in
+                Task {
+                    async let friends: Void = viewModel.loadFriends(force: true)
+                    async let requests: Void = viewModel.loadRequests(force: true)
+                    async let streaks: Void = viewModel.loadFriendStreaks(force: true)
+                    async let streakRequests: Void = streakRequestsViewModel.loadRequests(force: true)
+                    _ = await (friends, requests, streaks, streakRequests)
+                }
+            }
             .alert("Error", isPresented: .constant(viewModel.errorMessage != nil)) {
                 Button("OK") {
                     viewModel.errorMessage = nil

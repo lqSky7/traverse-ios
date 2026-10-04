@@ -63,12 +63,19 @@ struct NotificationsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if inbox.unreadCount > 0 {
+                    Menu {
                         Button("Mark all read") {
                             Task { await inbox.markAllRead() }
                         }
-                        .font(.footnote)
+                        .disabled(inbox.unreadCount == 0)
+                        Button("Clear all on this device", role: .destructive) {
+                            inbox.clearAllLocally()
+                        }
+                        .disabled(inbox.notifications.isEmpty)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
                     }
+                    .accessibilityLabel("Notification actions")
                 }
 
                 ToolbarItem(placement: .confirmationAction) {

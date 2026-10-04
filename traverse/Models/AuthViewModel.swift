@@ -22,13 +22,20 @@ class AuthViewModel: ObservableObject {
     private let avatarSession: URLSession
     private var avatarTask: Task<Void, Never>?
     
+    private static func makeAvatarSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 15
+        return URLSession(configuration: configuration)
+    }
+
     init(
         networkService: NetworkService = .shared,
-        avatarSession: URLSession = .shared,
+        avatarSession: URLSession? = nil,
         restoreSession: Bool = true
     ) {
         self.networkService = networkService
-        self.avatarSession = avatarSession
+        self.avatarSession = avatarSession ?? Self.makeAvatarSession()
         guard restoreSession else { return }
         checkAuthentication()
         if isAuthenticated {
@@ -169,7 +176,7 @@ class AuthViewModel: ObservableObject {
             // be uploaded. Doing it here rather than at each call site covers
             // sign-in, sign-up and a session restored from the keychain in one
             // place.
-            await registerForPushIfAuthorized()
+            Task { await registerForPushIfAuthorized() }
         } catch let error as NetworkError {
             if case .unauthorized = error {
                 clearLocalSessionData()

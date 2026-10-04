@@ -170,6 +170,7 @@ extension NotificationManager: UNUserNotificationCenterDelegate {
         // push was queued, which may be several attempts ago.
         if isServerNotification(userInfo) {
             Task { @MainActor in
+                await AchievementToastManager.shared.syncAppOpenUpdates(force: true)
                 await NotificationInboxManager.shared.refreshUnreadCount()
             }
         }

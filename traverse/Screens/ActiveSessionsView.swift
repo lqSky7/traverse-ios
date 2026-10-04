@@ -95,8 +95,8 @@ struct ActiveSessionsView: View {
     private func sessionsList(_ response: AuthSessionsResponse) -> some View {
         List {
             Section {
-                ForEach(response.sessions) { session in
-                    SessionRow(session: session) {
+                ForEach(response.sessions.sorted { $0.isCurrent && !$1.isCurrent }) { session in
+                    SessionRow(session: session, isWorking: isWorking) {
                         sessionToRevoke = session
                         showingSessionConfirmation = true
                     }
@@ -175,6 +175,7 @@ struct ActiveSessionsView: View {
 
 private struct SessionRow: View {
     let session: AuthSession
+    let isWorking: Bool
     let onRevoke: () -> Void
 
     var body: some View {
@@ -188,10 +189,10 @@ private struct SessionRow: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text(session.deviceName)
+                        Text(session.deviceName.isEmpty ? "Unknown device" : session.deviceName)
                             .font(.headline)
                         if session.isCurrent {
-                            Text("THIS DEVICE")
+                            Text("This device")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Color.accentColor)
                                 .padding(.horizontal, 7)
@@ -202,6 +203,8 @@ private struct SessionRow: View {
                     Text("Last active \(formatSessionDate(session.lastSeenAt))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    Text("Signed in \(formatSessionDate(session.createdAt))")
+                        .font(.caption).foregroundStyle(.secondary)
                     if let ipAddress = session.ipAddress, !ipAddress.isEmpty {
                         Text(ipAddress)
                             .font(.caption)
@@ -211,7 +214,8 @@ private struct SessionRow: View {
             }
 
             if !session.isCurrent {
-                Button("Revoke session", role: .destructive, action: onRevoke)
+                Button("Sign out device", role: .destructive, action: onRevoke)
+                    .disabled(isWorking)
                     .font(.subheadline.weight(.medium))
                     .padding(.leading, 40)
             }
@@ -220,8 +224,7 @@ private struct SessionRow: View {
     }
 
     private func formatSessionDate(_ value: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        guard let date = formatter.date(from: value) else { return value }
+        guard let date = ActivityTimestamp.date(from: value) else { return "Unknown time" }
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 }

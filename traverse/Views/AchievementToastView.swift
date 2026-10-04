@@ -140,5 +140,59 @@ struct AchievementToastOverlayContainer: View {
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: toastManager.currentToast)
         .ignoresSafeArea(.keyboard, edges: .all)
+        .fullScreenCover(item: $toastManager.incomingRequest) { request in
+            IncomingSocialRequestView(request: request)
+        }
+    }
+}
+
+
+private struct IncomingSocialRequestView: View {
+    let request: IncomingSocialRequest
+    @ObservedObject private var manager = AchievementToastManager.shared
+    @ObservedObject private var palette = ColorPaletteManager.shared
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 24) {
+                    Image(systemName: request.isStreak ? "flame.fill" : "person.badge.plus.fill")
+                        .font(.system(size: 64))
+                        .foregroundStyle(palette.selectedPalette.primary)
+                    Text(request.isStreak ? "Streak invitation" : "Friend request")
+                        .font(.largeTitle.bold())
+                    Text(request.username)
+                        .font(.title2.bold())
+                    Text(request.isStreak ? "Wants to build a streak with you." : "Wants to be your friend on Traverse.")
+                        .foregroundStyle(.secondary)
+                    if let date = ActivityTimestamp.date(from: request.createdAt) {
+                        Text(date.formatted(date: .abbreviated, time: .shortened))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let error = manager.requestError {
+                        Text(error).foregroundStyle(.red)
+                    }
+                    Button("Accept") { Task { await manager.respondToRequest(accept: true) } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.selectedPalette.primary)
+                    Button("Reject", role: .destructive) { Task { await manager.respondToRequest(accept: false) } }
+                        .buttonStyle(.bordered)
+                    if manager.isRespondingToRequest { ProgressView() }
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(28)
+                .padding(.top, 60)
+                .disabled(manager.isRespondingToRequest)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Later") { manager.dismissRequest() }
+                        .disabled(manager.isRespondingToRequest)
+                }
+            }
+        }
+        .interactiveDismissDisabled(manager.isRespondingToRequest)
+        .preferredColorScheme(.dark)
     }
 }

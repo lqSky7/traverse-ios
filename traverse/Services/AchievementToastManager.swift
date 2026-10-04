@@ -13,9 +13,84 @@ struct AchievementToastItem: Identifiable, Equatable {
     }
 }
 
+struct IncomingSocialRequest: Identifiable {
+    let requestID: Int
+    let username: String
+    let createdAt: String
+    let isStreak: Bool
+    var id: String { "\(isStreak ? "streak" : "friend"):\(requestID)" }
+}
+
+@MainActor
 class AchievementToastManager: ObservableObject {
     static let shared = AchievementToastManager()
     
+    @Published var incomingRequest: IncomingSocialRequest?
+    @Published var requestError: String?
+    @Published var isRespondingToRequest = false
+    private var requestQueue: [IncomingSocialRequest] = []
+    private var presentedRequests: Set<String> = []
+
+    private func queueRequests(_ incoming: [IncomingSocialRequest], isStreak: Bool) {
+        let valid = Set(incoming.map(\.id))
+        requestQueue.removeAll { $0.isStreak == isStreak && !valid.contains($0.id) }
+        if let current = incomingRequest, current.isStreak == isStreak,
+           !valid.contains(current.id), !isRespondingToRequest {
+            incomingRequest = nil
+        }
+        for request in incoming.reversed() where !presentedRequests.contains(request.id) {
+            presentedRequests.insert(request.id)
+            requestQueue.append(request)
+        }
+        presentNextRequest()
+    }
+
+    private func presentNextRequest() {
+        guard incomingRequest == nil, !requestQueue.isEmpty else { return }
+        requestError = nil
+        incomingRequest = requestQueue.removeFirst()
+    }
+
+    func dismissRequest() {
+        guard !isRespondingToRequest else { return }
+        incomingRequest = nil
+        requestError = nil
+        // Allow the full-screen dismissal to finish before presenting the next item.
+        Task {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            presentNextRequest()
+        }
+    }
+
+    func respondToRequest(accept: Bool) async {
+        guard let request = incomingRequest, !isRespondingToRequest else { return }
+        let generation = sessionGeneration
+        isRespondingToRequest = true
+        requestError = nil
+        defer { if generation == sessionGeneration { isRespondingToRequest = false } }
+        do {
+            if request.isStreak {
+                if accept { try await NetworkService.shared.acceptFriendStreakRequest(requestId: request.requestID) }
+                else { try await NetworkService.shared.rejectFriendStreakRequest(requestId: request.requestID) }
+                guard generation == sessionGeneration else { return }
+                DataManager.shared.receivedStreakRequests.removeAll { $0.id == request.requestID }
+            } else {
+                if accept { _ = try await NetworkService.shared.acceptFriendRequest(requestId: request.requestID) }
+                else { try await NetworkService.shared.rejectFriendRequest(requestId: request.requestID) }
+                guard generation == sessionGeneration else { return }
+                DataManager.shared.receivedRequests.removeAll { $0.id == request.requestID }
+            }
+            incomingRequest = nil
+            NotificationCenter.default.post(name: .socialRequestsChanged, object: nil)
+            Task {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                presentNextRequest()
+            }
+        } catch {
+            if generation == sessionGeneration { requestError = error.localizedDescription }
+        }
+    }
+
     @Published var currentToast: AchievementToastItem? = nil
     private var toastQueue: [AchievementToastItem] = []
     private var dismissWorkItem: DispatchWorkItem?
@@ -26,6 +101,7 @@ class AchievementToastManager: ObservableObject {
     @AppStorage("lastAvailableFreezesCount") private var lastAvailableFreezesCount: Int = -1
     @AppStorage("hasInitializedAchievements") private var hasInitializedAchievements: Bool = false
     
+    private var sessionGeneration = 0
     private var lastSyncTimestamp: Date?
     private var isSyncing = false
     
@@ -56,28 +132,38 @@ class AchievementToastManager: ObservableObject {
         
         guard !isSyncing else { return }
         isSyncing = true
-        defer { isSyncing = false }
+        let generation = sessionGeneration
+        defer { if generation == sessionGeneration { isSyncing = false } }
         
-        do {
-            let updates = try await NetworkService.shared.getAppUpdates()
-            lastSyncTimestamp = Date()
-            
-            await MainActor.run {
-                // Update DataManager cached requests
-                DataManager.shared.receivedRequests = updates.friendRequests
-                DataManager.shared.receivedStreakRequests = updates.streakRequests
-                
-                // Evaluate and display toasts for newly unlocked or received items
-                self.checkNewAchievements(updates.achievements)
-                self.checkFriendRequests(updates.friendRequests)
-                self.checkStreakRequests(updates.streakRequests)
-                self.checkFreezeInfo(updates.freezeInfo)
-            }
-        } catch {
-            print("[AchievementToastManager] syncAppOpenUpdates failed: \(error.localizedDescription)")
-        }
+        async let friends: Void = refreshFriendRequests(generation: generation)
+        async let streaks: Void = refreshStreakRequests(generation: generation)
+        async let updates: Void = refreshAwards(generation: generation)
+        _ = await (friends, streaks, updates)
+        if generation == sessionGeneration { lastSyncTimestamp = Date() }
     }
-    
+
+    private func refreshFriendRequests(generation: Int) async {
+        guard let requests = try? await NetworkService.shared.getReceivedFriendRequests(), generation == sessionGeneration else { return }
+        DataManager.shared.receivedRequests = requests
+        queueRequests(requests.map {
+            IncomingSocialRequest(requestID: $0.id, username: $0.requester?.username ?? "Someone", createdAt: $0.createdAt, isStreak: false)
+        }, isStreak: false)
+    }
+
+    private func refreshStreakRequests(generation: Int) async {
+        guard let requests = try? await NetworkService.shared.getReceivedFriendStreakRequests(), generation == sessionGeneration else { return }
+        DataManager.shared.receivedStreakRequests = requests
+        queueRequests(requests.map {
+            IncomingSocialRequest(requestID: $0.id, username: $0.requester?.username ?? "Someone", createdAt: $0.createdAt, isStreak: true)
+        }, isStreak: true)
+    }
+
+    private func refreshAwards(generation: Int) async {
+        guard let updates = try? await NetworkService.shared.getAppUpdates(), generation == sessionGeneration else { return }
+        checkNewAchievements(updates.achievements)
+        checkFreezeInfo(updates.freezeInfo)
+    }
+
     /// Check list of achievements from backend response
     /// If >1 unlocked at once, show a single summary toast ("x achievements unlocked")
     func checkNewAchievements(_ achievements: [AchievementDetail]) {
@@ -330,6 +416,12 @@ class AchievementToastManager: ObservableObject {
     
     /// Reset cached seen state (e.g. on logout)
     func resetState() {
+        sessionGeneration += 1
+        incomingRequest = nil
+        requestQueue.removeAll()
+        presentedRequests.removeAll()
+        requestError = nil
+        isRespondingToRequest = false
         seenUnlockedKeysData = ""
         seenFriendRequestKeysData = ""
         seenStreakRequestKeysData = ""

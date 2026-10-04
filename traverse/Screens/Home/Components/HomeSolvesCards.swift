@@ -118,7 +118,9 @@ struct SolveHeatmapCard: View {
     }
     
     var body: some View {
-        VStack(spacing: 0) {
+        let heatmapData = self.heatmapData
+        let weekDates = self.weekDates
+        return VStack(spacing: 0) {
             // Header with count
             HStack {
                 HStack(spacing: 6) {

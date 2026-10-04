@@ -20,6 +20,27 @@ final class NotificationInboxManager: ObservableObject {
     @Published private(set) var isLoadingMore = false
     @Published var errorMessage: String?
 
+    private let clearedKey = "locallyClearedNotificationID"
+    private var clearedThrough: Int {
+        get { UserDefaults.standard.integer(forKey: clearedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: clearedKey) }
+    }
+
+    /// Hide existing server rows only on this device, including older pages.
+    func clearAllLocally() {
+        clearedThrough = max(clearedThrough, notifications.map(\.id).max() ?? 0)
+        notifications = []
+        unreadCount = 0
+        nextCursor = nil
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        Task { await syncBadge() }
+    }
+
+    private func visible(_ rows: [AppNotification]) -> [AppNotification] {
+        rows.filter { $0.id > clearedThrough }
+    }
+
+    private var accountGeneration = 0
     private var nextCursor: Int?
     private var hasLoadedOnce = false
     private var isRefreshing = false
@@ -30,6 +51,8 @@ final class NotificationInboxManager: ObservableObject {
 
     /// Drops all account-owned inbox state from memory when a session ends.
     func clear() {
+        accountGeneration += 1
+        UserDefaults.standard.removeObject(forKey: clearedKey)
         notifications = []
         unreadCount = 0
         isLoading = false
@@ -54,10 +77,13 @@ final class NotificationInboxManager: ObservableObject {
         defer { isLoading = false }
 
         do {
-            let page = try await NetworkService.shared.getNotifications(limit: 30)
-            notifications = page.notifications
-            nextCursor = page.nextCursor
-            unreadCount = page.unreadCount
+            let generation = accountGeneration
+            let watermark = clearedThrough
+            let page = try await NetworkService.shared.getNotifications(limit: 30, afterID: watermark)
+            guard generation == accountGeneration else { return }
+            notifications = visible(page.notifications)
+            nextCursor = page.nextCursor.flatMap { $0 > clearedThrough ? $0 : nil }
+            unreadCount = watermark == clearedThrough ? page.unreadCount : notifications.filter { !$0.isRead }.count
             errorMessage = nil
             hasLoadedOnce = true
             await syncBadge()
@@ -80,14 +106,17 @@ final class NotificationInboxManager: ObservableObject {
         defer { isLoadingMore = false }
 
         do {
-            let page = try await NetworkService.shared.getNotifications(limit: 30, cursor: cursor)
+            let generation = accountGeneration
+            let watermark = clearedThrough
+            let page = try await NetworkService.shared.getNotifications(limit: 30, cursor: cursor, afterID: watermark)
             // Deduplicated on id as a belt-and-braces measure: the cursor should
             // make this impossible, but a duplicate row in a list keyed by id
             // would crash SwiftUI's ForEach rather than merely look wrong.
+            guard generation == accountGeneration else { return }
             let existing = Set(notifications.map(\.id))
-            notifications.append(contentsOf: page.notifications.filter { !existing.contains($0.id) })
-            nextCursor = page.nextCursor
-            unreadCount = page.unreadCount
+            notifications.append(contentsOf: visible(page.notifications).filter { !existing.contains($0.id) })
+            nextCursor = page.nextCursor.flatMap { $0 > clearedThrough ? $0 : nil }
+            unreadCount = watermark == clearedThrough ? page.unreadCount : notifications.filter { !$0.isRead }.count
         } catch {
             print("[Inbox] loadMore failed: \(error.localizedDescription)")
         }
@@ -97,7 +126,11 @@ final class NotificationInboxManager: ObservableObject {
     /// full list is not needed.
     func refreshUnreadCount() async {
         do {
-            unreadCount = try await NetworkService.shared.getUnreadNotificationCount()
+            let generation = accountGeneration
+            let watermark = clearedThrough
+            let count = try await NetworkService.shared.getUnreadNotificationCount(afterID: watermark)
+            guard generation == accountGeneration, watermark == clearedThrough else { return }
+            unreadCount = count
             await syncBadge()
         } catch {
             print("[Inbox] unread count failed: \(error.localizedDescription)")
@@ -133,8 +166,8 @@ final class NotificationInboxManager: ObservableObject {
         do {
             try await NetworkService.shared.markNotificationRead(id: notification.id)
         } catch {
-            notifications = previous
-            unreadCount = previousUnread
+            notifications = visible(previous)
+            unreadCount = clearedThrough == 0 ? previousUnread : notifications.filter { !$0.isRead }.count
             await syncBadge()
             print("[Inbox] markRead failed: \(error.localizedDescription)")
         }
@@ -160,8 +193,8 @@ final class NotificationInboxManager: ObservableObject {
         do {
             try await NetworkService.shared.markAllNotificationsRead()
         } catch {
-            notifications = previous
-            unreadCount = previousUnread
+            notifications = visible(previous)
+            unreadCount = clearedThrough == 0 ? previousUnread : notifications.filter { !$0.isRead }.count
             await syncBadge()
             print("[Inbox] markAllRead failed: \(error.localizedDescription)")
         }
