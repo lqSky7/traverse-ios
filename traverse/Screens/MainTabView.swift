@@ -39,12 +39,14 @@ private struct LazyTabContent<Content: View>: View {
 
 // Tab indices, named so the deep-link handler below can't silently drift out of
 // sync with the order of the TabView.
+//
+// The tab bar is deliberately minimal: Problems was absorbed into Home's
+// quick-glance bar, and Settings is reached from the profile avatar on Home's
+// toolbar rather than occupying a tab of its own.
 private enum MainTab: Int {
     case home = 0
-    case problems = 1
-    case revisions = 2
-    case friends = 3
-    case settings = 4
+    case revisions = 1
+    case friends = 2
 }
 
 struct MainTabView: View {
@@ -61,31 +63,18 @@ struct MainTabView: View {
                         Label("Home", systemImage: "house")
                     }
                     .tag(MainTab.home.rawValue)
-                
-                LazyTabContent(tag: MainTab.problems.rawValue, selectedTab: $selectedTab) { ProblemsTab() }
-                    .tabItem {
-                        Label("Problems", systemImage: "list.bullet.rectangle")
-                    }
-                    .tag(MainTab.problems.rawValue)
-                
+
                 LazyTabContent(tag: MainTab.revisions.rawValue, selectedTab: $selectedTab) { RevisionsView() }
                     .tabItem {
                         Label("Revisions", systemImage: "clock.arrow.circlepath")
                     }
                     .tag(MainTab.revisions.rawValue)
-                
+
                 LazyTabContent(tag: MainTab.friends.rawValue, selectedTab: $selectedTab) { FriendsTab() }
                     .tabItem {
                         Label("Friends", systemImage: "person.2")
                     }
                     .tag(MainTab.friends.rawValue)
-                
-                LazyTabContent(tag: MainTab.settings.rawValue, selectedTab: $selectedTab) { SettingsView() }
-                    .tint(.blue)
-                    .tabItem {
-                        Label("Settings", systemImage: "gear")
-                    }
-                    .tag(MainTab.settings.rawValue)
             }
             // .tabBarMinimizeBehavior(.onScrollDown) — TEMPORARILY DISABLED for
             // diagnosis. Stacked with per-screen `.toolbarScrollMinimization()`,
@@ -125,31 +114,18 @@ struct MainTabView: View {
                         Label("Home", systemImage: selectedTab == MainTab.home.rawValue ? "house.fill" : "house")
                     }
                     .tag(MainTab.home.rawValue)
-                
-                LazyTabContent(tag: MainTab.problems.rawValue, selectedTab: $selectedTab) { ProblemsTab() }
-                    .tabItem {
-                        Label("Problems", systemImage: "list.bullet.rectangle")
-                    }
-                    .tag(MainTab.problems.rawValue)
-                
+
                 LazyTabContent(tag: MainTab.revisions.rawValue, selectedTab: $selectedTab) { RevisionsView() }
                     .tabItem {
-                        Label("Revisions", systemImage: "clock.arrow.circlepath")
+                        Label("Revisions", systemImage: selectedTab == MainTab.revisions.rawValue ? "clock.arrow.circlepath.fill" : "clock.arrow.circlepath")
                     }
                     .tag(MainTab.revisions.rawValue)
-                
+
                 LazyTabContent(tag: MainTab.friends.rawValue, selectedTab: $selectedTab) { FriendsTab() }
                     .tabItem {
                         Label("Friends", systemImage: selectedTab == MainTab.friends.rawValue ? "person.2.fill" : "person.2")
                     }
                     .tag(MainTab.friends.rawValue)
-                
-                LazyTabContent(tag: MainTab.settings.rawValue, selectedTab: $selectedTab) { SettingsView() }
-                    .tint(.blue)
-                    .tabItem {
-                        Label("Settings", systemImage: selectedTab == MainTab.settings.rawValue ? "gearshape.fill" : "gearshape")
-                    }
-                    .tag(MainTab.settings.rawValue)
             }
             .tint(paletteManager.selectedPalette.primary)
             .overlay(AchievementToastOverlayContainer(), alignment: .top)

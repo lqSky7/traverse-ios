@@ -18,18 +18,19 @@ enum NotificationRouter {
     /// Tab indices, mirrored from `MainTabView`'s `MainTab`. Duplicated as plain
     /// ints because `MainTab` is private to that file and making it public to
     /// serve one mapping would expose the whole tab layout.
+    ///
+    /// The Problems tab no longer exists — its content lives inside Home's
+    /// quick-glance bar — so problem-related notifications land on Home.
     enum Destination: Equatable {
         case home
-        case problems
         case revisions
         case friends
 
         var tabIndex: Int {
             switch self {
             case .home: return 0
-            case .problems: return 1
-            case .revisions: return 2
-            case .friends: return 3
+            case .revisions: return 1
+            case .friends: return 2
             }
         }
     }
@@ -56,7 +57,7 @@ enum NotificationRouter {
 
         if path.hasPrefix("/friends") || path.hasPrefix("/friend-requests") { return .friends }
         if path.hasPrefix("/revisions") { return .revisions }
-        if path.hasPrefix("/problems") { return .problems }
+        if path.hasPrefix("/problems") { return .home }
         if path.hasPrefix("/home") || path.hasPrefix("/rings") { return .home }
         return nil
     }

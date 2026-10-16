@@ -76,6 +76,12 @@ struct MedalView: View {
             .accessibilityLabel(Text(medalAccessibilityLabel))
     }
 
+    /// How much of the square the artwork occupies. Every badge is drawn at the
+    /// same fraction, so badges with tight or loose transparent margins in the
+    /// source PNG all end up the same visual size — and none of them touch the
+    /// frame edge, which is what made some of them look cut off at the top.
+    private let artInset: CGFloat = 0.92
+
     private var baseImage: some View {
         Image(medal)
             .resizable()
@@ -84,9 +90,12 @@ struct MedalView: View {
     }
 
     private func badgeArt(side: CGFloat) -> some View {
-        ZStack {
+        let art = baseImage
+            .frame(width: side * artInset, height: side * artInset)
+
+        return ZStack {
             if unlocked {
-                baseImage
+                art
                 // The renders already carry their own baked specular, so the moving highlight
                 // is only worth drawing where the user can actually tilt the badge.
                 if interactive {
@@ -94,7 +103,7 @@ struct MedalView: View {
                 }
             } else {
                 // Unearned badges read as a drained, dark relief — same silhouette, no colour.
-                baseImage
+                art
                     .grayscale(1)
                     .brightness(-0.30)
                     .colorMultiply(Color(white: 0.72))
@@ -102,7 +111,7 @@ struct MedalView: View {
             }
         }
         // Clip the sheen to the badge's own alpha so the highlight never spills onto the card.
-        .mask { baseImage }
+        .mask { art }
     }
 
     /// A fixed light source: as the badge leans, the highlight sweeps across its face.

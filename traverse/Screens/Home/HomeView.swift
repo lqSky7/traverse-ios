@@ -46,135 +46,54 @@ struct HomeView: View {
                 // "Severe Hang" + 100% CPU right after tapping into a card.
                 // `LazyVStack` only keeps children near the visible scroll region as
                 // live graph nodes, so a re-validation pass has far less to walk.
-                LazyVStack(spacing: 20) {
-                    if let error = viewModel.errorMessage {
-                        ErrorView(message: error, retry: {
-                            Task {
-                                await viewModel.loadData(username: authViewModel.currentUser?.username ?? "", forceRefresh: true)
-                            }
-                        })
-                    } else if let userStats = viewModel.userStats, userStats.stats.totalSolves == 0 {
-                        // A brand-new account. Every card below is built from
-                        // solve history, so without this branch the feed is a
-                        // blank black screen with a date on it — which reads as
-                        // a broken app rather than an empty one.
-                        GettingStartedEmptyState(
-                            title: "Your feed fills in from your first solve",
-                            message: "Traverse reads your practice from the browser and reports it back here. There is nothing to show until then.",
-                            // This sits inside the feed's `LazyVStack`, so without the gate the
-                            // headline would re-sweep every time the row is recycled by a scroll.
-                            sweepGate: sweepGate
-                        )
-                    } else {
-                        // Streak — full width, with the day's rings on the right.
-                        // It used to share a row with the revision score card;
-                        // that card is a full-width training-load tile now, so the
-                        // streak takes the whole row.
-                        //
-                        // `longestStreak` is the real "best" figure. The fallback
-                        // is only for caches written before the backend started
-                        // sending it — `totalStreakDays` is a running total, so it
-                        // is wrong here, just not wrong-by-a-lot.
-                        //
-                        // The rings come from `RingsManager` rather than from the
-                        // stats payload because they answer a different question:
-                        // the stats say how long you have been consistent, the
-                        // rings say what you still owe today. Separate endpoints
-                        // also mean a ring fetch failure cannot blank the streak.
-                        if let userStats = viewModel.userStats {
-                            StreakCard(
-                                streak: userStats.stats.currentStreak,
-                                maxStreak: userStats.stats.longestStreak ?? userStats.stats.totalStreakDays,
-                                rings: ringsManager.progress,
-                                // The week strip reads solve history and freeze days. Both are
-                                // already on the view model for the heatmap, so this is plumbing
-                                // rather than a new fetch.
-                                solves: viewModel.recentSolves ?? [],
-                                frozenDates: viewModel.frozenDates,
-                                sweepGate: sweepGate
+                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    // ONE pinned header — heading + glance cards together, the
+                    // same proven structure as Friends. Splitting it into two
+                    // pinned pieces made the blur look broken. The action chips
+                    // are the first content row: non-sticky, they scroll away
+                    // underneath the header.
+                    Section {
+                        ActionChipRow(chips: [
+                            ActionChip(
+                                id: "alerts",
+                                systemImage: "bell",
+                                title: "Notifications",
+                                tintIndex: 1,
+                                badge: inbox.unreadCount > 0 ? inbox.unreadCount : nil,
+                                action: { showingNotifications = true }
+                            ),
+                            ActionChip(
+                                id: "profile",
+                                systemImage: "person.circle.fill",
+                                title: "Profile",
+                                tintIndex: 3,
+                                avatarURL: authViewModel.currentUser?.profileImageURL.flatMap { URL(string: $0) },
+                                destination: AnyView(SettingsView())
                             )
-                        }
+                        ])
+                        .padding(.top, 10)
 
-                        // Revision Load — full-width tile, taps through to the
-                        // trend screen.
-                        //
-                        // Every destination below carries `.onDisappear { sweepGate.reset() }`.
-                        // That is what makes the feed's sweep replay when you come back from a
-                        // detail view, and what keeps it from replaying while you stay put.
-                        NavigationLink(destination: RevisionLoadDetailView(
-                            breakdown: viewModel.revisionLoad ?? .empty,
-                            revisionScore: viewModel.revisionScore?.score,
-                            paletteManager: paletteManager
-                        ).onDisappear { sweepGate.reset() }) {
-                            RevisionLoadCard(
-                                breakdown: viewModel.revisionLoad,
-                                revisionScore: viewModel.revisionScore?.score,
-                                paletteManager: paletteManager
-                            )
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        
-                        // Main Stats Cards
-                        if let solveStats = viewModel.solveStats {
-                            MainStatsCard(stats: solveStats.stats, paletteManager: paletteManager)
-                        }
-                        
-                        // Charts Section
-                        LazyVStack(spacing: 16) {
-                            // Achievements and Insights side by side
-                            if let achievementStats = viewModel.achievementStats,
-                               let solves = viewModel.recentSolves, !solves.isEmpty {
-                                HStack(alignment: .top, spacing: 16) {
-                                    NavigationLink(destination: AllAchievementsView().onDisappear { sweepGate.reset() }) {
-                                        AchievementStatsCard(stats: achievementStats.stats, paletteManager: paletteManager)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                    ProductivityInsightsCard(solves: solves, completedRevisions: viewModel.completedRevisions, paletteManager: paletteManager)
-                                }
-                            } else if let achievementStats = viewModel.achievementStats {
-                                NavigationLink(destination: AllAchievementsView().onDisappear { sweepGate.reset() }) {
-                                    AchievementStatsCard(stats: achievementStats.stats, paletteManager: paletteManager)
-                                }
-                                .buttonStyle(PlainButtonStyle())
-                            }
-                            
-                            if let solves = viewModel.recentSolves, !solves.isEmpty {
-                                // Activity heatmap, full width now that the
-                                // difficulty card that shared its row is gone.
-                                NavigationLink(destination: ActivityDetailView(solves: solves, frozenDates: viewModel.frozenDates, paletteManager: paletteManager).onDisappear { sweepGate.reset() }) {
-                                    SolveHeatmapCard(solves: solves, frozenDates: viewModel.frozenDates, paletteManager: paletteManager)
-                                }
-                                .buttonStyle(PlainButtonStyle())
-                                
-                                BestSolvingHoursCard(solves: solves, paletteManager: paletteManager)
-                                
-                                // Time and attempts, as Step Count style tiles.
-                                HStack(alignment: .top, spacing: 12) {
-                                    NavigationLink(destination: MetricDetailView(kind: .time, solves: solves, paletteManager: paletteManager).onDisappear { sweepGate.reset() }) {
-                                        TimeAnalysisCard(solves: solves, paletteManager: paletteManager)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                    
-                                    NavigationLink(destination: MetricDetailView(kind: .attempts, solves: solves, paletteManager: paletteManager).onDisappear { sweepGate.reset() }) {
-                                        AttemptsAnalysisCard(solves: solves, paletteManager: paletteManager)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                }
-                            }
-                        }
+                        feedContent
+                            .padding(.horizontal)
+                            .padding(.top, 12)
+                    } header: {
+                        StickyQuickGlanceHeader(
+                            title: formattedDate,
+                            items: hasGlanceData ? quickGlanceItems : [QuickGlanceItem](),
+                            destination: quickGlanceDestination
+                        )
                     }
                 }
-                .padding()
             }
+
+            // Reach the very top edge so the header's blur covers the status
+            // bar strip (otherwise iOS's safe area leaves a gap there).
+            .ignoresSafeArea(edges: .top)
             .background(Color.black)
-            .navigationTitle(formattedDate)
-            .navigationBarTitleDisplayMode(.large)
-            .toolbarScrollMinimization()
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    notificationBell
-                }
-            }
+            // The header pins as a section header — no safeAreaInset — so the
+            // scroll gestures never originate on it and pull-to-refresh stays
+            // clean.
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingNotifications) {
                 NotificationsView()
             }
@@ -184,6 +103,12 @@ struct HomeView: View {
                 async let badge: Void = inbox.refreshUnreadCount()
                 _ = await (data, rings, badge)
             }
+            // The system spinner is hidden behind the sticky header, so show
+            // our own themed loader instead.
+            .traverseRefreshLoader(
+                isRefreshing: viewModel.isLoading,
+                topInset: ScreenInsets.top + quickGlanceHeaderHeight
+            )
         }
         .task {
             async let data: Void = viewModel.loadData()
@@ -202,36 +127,253 @@ struct HomeView: View {
         }
         .preferredColorScheme(.dark)
     }
-    
-    /// The inbox entry point, with the unread count as a badge.
-    ///
-    /// A badge rather than a plain bell, because the whole point of an inbox is
-    /// that something is waiting in it. The count is capped at "9+" — an exact
-    /// number past a point stops being information and starts being a warning.
-    private var notificationBell: some View {
-        Button {
-            showingNotifications = true
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "bell")
-                    .font(.system(size: 16, weight: .medium))
 
-                if inbox.unreadCount > 0 {
-                    Text(inbox.unreadCount > 9 ? "9+" : "\(inbox.unreadCount)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(paletteManager.color(at: 0)))
-                        .offset(x: 8, y: -6)
+
+    /// The feed below the pinned glance cards.
+    @ViewBuilder
+    private var feedContent: some View {
+                    if let error = viewModel.errorMessage {
+                ErrorView(message: error, retry: {
+                    Task {
+                        await viewModel.loadData(username: authViewModel.currentUser?.username ?? "", forceRefresh: true)
+                    }
+                })
+            } else if let userStats = viewModel.userStats, userStats.stats.totalSolves == 0 {
+                // A brand-new account. Every card below is built from
+                // solve history, so without this branch the feed is a
+                // blank black screen with a date on it — which reads as
+                // a broken app rather than an empty one.
+                GettingStartedEmptyState(
+                    title: "Your feed fills in from your first solve",
+                    message: "Traverse reads your practice from the browser and reports it back here. There is nothing to show until then.",
+                    // This sits inside the feed's `LazyVStack`, so without the gate the
+                    // headline would re-sweep every time the row is recycled by a scroll.
+                    sweepGate: sweepGate
+                )
+            } else {
+                // Streak — full width, with the day's rings on the right.
+                // It used to share a row with the revision score card;
+                // that card is a full-width training-load tile now, so the
+                // streak takes the whole row.
+                //
+                // `longestStreak` is the real "best" figure. The fallback
+                // is only for caches written before the backend started
+                // sending it — `totalStreakDays` is a running total, so it
+                // is wrong here, just not wrong-by-a-lot.
+                //
+                // The rings come from `RingsManager` rather than from the
+                // stats payload because they answer a different question:
+                // the stats say how long you have been consistent, the
+                // rings say what you still owe today. Separate endpoints
+                // also mean a ring fetch failure cannot blank the streak.
+                if let userStats = viewModel.userStats {
+                    StreakCard(
+                        streak: userStats.stats.currentStreak,
+                        maxStreak: userStats.stats.longestStreak ?? userStats.stats.totalStreakDays,
+                        rings: ringsManager.progress,
+                        // The week strip reads solve history and freeze days. Both are
+                        // already on the view model for the heatmap, so this is plumbing
+                        // rather than a new fetch.
+                        solves: viewModel.recentSolves ?? [],
+                        frozenDates: viewModel.frozenDates,
+                        sweepGate: sweepGate
+                    )
                 }
+
+                // Revision Load — full-width tile, taps through to the
+                // trend screen.
+                //
+                // Every destination below carries `.onDisappear { sweepGate.reset() }`.
+                // That is what makes the feed's sweep replay when you come back from a
+                // detail view, and what keeps it from replaying while you stay put.
+                NavigationLink(destination: RevisionLoadDetailView(
+                    breakdown: viewModel.revisionLoad ?? .empty,
+                    revisionScore: viewModel.revisionScore?.score,
+                    paletteManager: paletteManager
+                ).onDisappear { sweepGate.reset() }) {
+                    RevisionLoadCard(
+                        breakdown: viewModel.revisionLoad,
+                        revisionScore: viewModel.revisionScore?.score,
+                        paletteManager: paletteManager
+                    )
+                }
+                .buttonStyle(PlainButtonStyle())
+                
+                // Main Stats Cards
+                if let solveStats = viewModel.solveStats {
+                    MainStatsCard(stats: solveStats.stats, paletteManager: paletteManager)
+                }
+                
+                // Charts Section
+                LazyVStack(spacing: 16) {
+                    // Achievements and Insights side by side
+                    if let achievementStats = viewModel.achievementStats,
+                       let solves = viewModel.recentSolves, !solves.isEmpty {
+                        HStack(alignment: .top, spacing: 16) {
+                            NavigationLink(destination: AllAchievementsView().onDisappear { sweepGate.reset() }) {
+                                AchievementStatsCard(stats: achievementStats.stats, paletteManager: paletteManager)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            ProductivityInsightsCard(solves: solves, completedRevisions: viewModel.completedRevisions, paletteManager: paletteManager)
+                        }
+                    } else if let achievementStats = viewModel.achievementStats {
+                        NavigationLink(destination: AllAchievementsView().onDisappear { sweepGate.reset() }) {
+                            AchievementStatsCard(stats: achievementStats.stats, paletteManager: paletteManager)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                    
+                    if let solves = viewModel.recentSolves, !solves.isEmpty {
+                        // Activity heatmap, full width now that the
+                        // difficulty card that shared its row is gone.
+                        NavigationLink(destination: ActivityDetailView(solves: solves, frozenDates: viewModel.frozenDates, paletteManager: paletteManager).onDisappear { sweepGate.reset() }) {
+                            SolveHeatmapCard(solves: solves, frozenDates: viewModel.frozenDates, paletteManager: paletteManager)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        
+                        BestSolvingHoursCard(solves: solves, paletteManager: paletteManager)
+                        
+                        // Time and attempts, as Step Count style tiles.
+                        HStack(alignment: .top, spacing: 12) {
+                            NavigationLink(destination: MetricDetailView(kind: .time, solves: solves, paletteManager: paletteManager).onDisappear { sweepGate.reset() }) {
+                                TimeAnalysisCard(solves: solves, paletteManager: paletteManager)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            
+                            NavigationLink(destination: MetricDetailView(kind: .attempts, solves: solves, paletteManager: paletteManager).onDisappear { sweepGate.reset() }) {
+                                AttemptsAnalysisCard(solves: solves, paletteManager: paletteManager)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                    }
+                }
+    }
+
+    }
+
+    /// Cards only make sense once real stats exist — on a brand-new account
+    /// or an error state the header shows just the title.
+    private var hasGlanceData: Bool {
+        viewModel.errorMessage == nil && (viewModel.userStats?.stats.totalSolves ?? 0) > 0
+    }
+
+    /// The four quick-glance cards: streak, solves, mistakes, revision load.
+    /// Each carries the mini-visualization that matches its metric — a week
+    /// strip for the streak, a 7-day bar trend for solves, a progress ring
+    /// for the revision score.
+    private var quickGlanceItems: [QuickGlanceItem] {
+        let solves = viewModel.recentSolves ?? []
+        let stats = viewModel.userStats?.stats
+        let week = last7Days(solves: solves)
+
+        return [
+            QuickGlanceItem(
+                id: "streak",
+                systemImage: "flame.fill",
+                value: "\(stats?.currentStreak ?? 0)",
+                label: "Day Streak",
+                tintIndex: 0,
+                weekDots: week.dots
+            ),
+            QuickGlanceItem(
+                id: "solves",
+                systemImage: "checkmark.seal.fill",
+                value: "\(stats?.totalSolves ?? 0)",
+                label: "Solved",
+                tintIndex: 1,
+                sparkline: week.counts
+            ),
+            QuickGlanceItem(
+                id: "mistakes",
+                systemImage: "tag.fill",
+                value: topMistakeTag(from: solves) ?? "—",
+                label: "Top Mistake",
+                tintIndex: 2
+            ),
+            QuickGlanceItem(
+                id: "load",
+                systemImage: "speedometer",
+                value: viewModel.revisionScore.map { "\($0.score)" } ?? "—",
+                label: "Revision Score",
+                tintIndex: 3,
+                progress: viewModel.revisionScore.map { Double($0.score) / 100.0 }
+            )
+        ]
+    }
+
+    /// Push targets for the cards — the same detail views the old feed cards
+    /// (and the old Problems tab) pushed to, reused as-is. Destinations carry
+    /// `onDisappear { sweepGate.reset() }` like every other push target on
+    /// this screen — see the note on `sweepGate` above.
+    private func quickGlanceDestination(_ item: QuickGlanceItem) -> AnyView {
+        let solves = viewModel.recentSolves ?? []
+        switch item.id {
+        case "streak":
+            return AnyView(ActivityDetailView(
+                solves: solves,
+                frozenDates: viewModel.frozenDates,
+                paletteManager: paletteManager
+            ).onDisappear { sweepGate.reset() })
+        case "solves":
+            return AnyView(AllSolvesView(solves: solves).onDisappear { sweepGate.reset() })
+        case "mistakes":
+            return AnyView(MistakeTagsDetailView(
+                solves: solves,
+                paletteManager: paletteManager
+            ).onDisappear { sweepGate.reset() })
+        case "load":
+            return AnyView(RevisionLoadDetailView(
+                breakdown: viewModel.revisionLoad ?? .empty,
+                revisionScore: viewModel.revisionScore?.score,
+                paletteManager: paletteManager
+            ).onDisappear { sweepGate.reset() })
+        default:
+            return AnyView(EmptyView())
+        }
+    }
+
+    /// Last 7 calendar days, oldest first: whether each day was a "good" day
+    /// (solved something, or the streak was frozen) and how many solves it had.
+    private func last7Days(solves: [Solve]) -> (dots: [Bool], counts: [Double]) {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var counts = [Double](repeating: 0, count: 7)
+
+        for solve in solves {
+            guard let date = parseSolveDate(solve.solvedAt) else { continue }
+            let day = calendar.startOfDay(for: date)
+            guard let offset = calendar.dateComponents([.day], from: day, to: today).day,
+                  (0..<7).contains(offset) else { continue }
+            counts[6 - offset] += 1
+        }
+
+        let dayFormatter = DateFormatter()
+        dayFormatter.dateFormat = "yyyy-MM-dd"
+        let dots: [Bool] = (0..<7).map { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset - 6, to: today) else { return false }
+            return counts[offset] > 0 || viewModel.frozenDates.contains(dayFormatter.string(from: day))
+        }
+        return (dots, counts)
+    }
+
+    private func parseSolveDate(_ string: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: string) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: string)
+    }
+
+    /// Most frequent mistake tag across recent solves — the one number that
+    /// tells the user what to drill. Tapping the card opens the full breakdown.
+    private func topMistakeTag(from solves: [Solve]) -> String? {
+        var counts: [String: Int] = [:]
+        for solve in solves {
+            for tag in solve.mistakeTags ?? [] {
+                counts[tag, default: 0] += 1
             }
         }
-        .accessibilityLabel(
-            inbox.unreadCount > 0
-                ? "Notifications, \(inbox.unreadCount) unread"
-                : "Notifications"
-        )
+        return counts.max { $0.value < $1.value }?.key
     }
 
     private func hasSolvedToday(recentSolves: [Solve]?) -> Bool {        guard let solves = recentSolves else { return false }

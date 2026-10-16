@@ -35,6 +35,8 @@ struct RevisionsView: View {
     @State private var showResumeConfirm = false
     @State private var backlogDaysInput: Int = 3
     @State private var isPausingOrResuming = false
+    @State private var showingAtRisk = false
+    @State private var showingFreezeShop = false
 
     // Exam mode caching to prevent flicker on load
     @AppStorage("cachedExamModeActive") private var isExamModeActive: Bool = false
@@ -60,16 +62,55 @@ struct RevisionsView: View {
                     )
                 } else {
                     ScrollView {
-                        VStack(spacing: 20) {
-                            // Segmented Picker for Upcoming vs Analytics
-                            Picker("View", selection: $mlTab) {
-                                ForEach(MLTab.allCases) { tab in
-                                    Text(tab.rawValue).tag(tab)
-                                }
-                            }
-                            .pickerStyle(.segmented)
+                        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            // ONE pinned header — heading + glance cards, the
+                            // same proven structure as Friends. The action
+                            // chips are the first content row: non-sticky, they
+                            // scroll away underneath the header. Replaces the
+                            // old ⋯ menu.
+                            Section {
+                                ActionChipRow(chips: [
+                                    ActionChip(
+                                        id: "freezes",
+                                        systemImage: "snowflake",
+                                        title: "Freezes",
+                                        tintIndex: 3,
+                                        action: { showingFreezeShop = true }
+                                    ),
+                                    ActionChip(
+                                        id: "limit",
+                                        systemImage: "slider.horizontal.3",
+                                        title: "Daily Limit",
+                                        tintIndex: 4,
+                                        action: { showDailyLimitSheet = true }
+                                    ),
+                                    ActionChip(
+                                        id: "exam",
+                                        systemImage: "graduationcap.fill",
+                                        title: isExamModeActive ? "Stop Exam" : "Exam Mode",
+                                        tintIndex: 0,
+                                        action: {
+                                            Task {
+                                                if isExamModeActive {
+                                                    await resumeRevisions(backlogDays: 3)
+                                                } else {
+                                                    await pauseRevisions(days: 365)
+                                                }
+                                            }
+                                        }
+                                    ),
+                                    ActionChip(
+                                        id: "ml",
+                                        systemImage: "brain.head.profile",
+                                        title: "ML Info",
+                                        tintIndex: 2,
+                                        action: { showMLInfoSheet = true }
+                                    )
+                                ])
+                                .padding(.top, 10)
 
-                            if mlTab == .analytics {
+                                Group {
+                                    if mlTab == .analytics {
                                 if isAnalyticsLoading && analytics == nil {
                                     ProgressView()
                                         .progressViewStyle(CircularProgressViewStyle(tint: paletteManager.selectedPalette.primary))
@@ -131,85 +172,50 @@ struct RevisionsView: View {
                                     }
                                 }
                             }
-                        }
-                        .padding()
-                        .padding(.top, 80) // Space for floating toolbar
-                    }
-                    
-                    // Floating Liquid Glass Stats Toolbar + ML toggle
-                    if let stats = stats {
-                        VStack(spacing: 10) {
-                            if #available(iOS 26.0, *) {
-                                HStack(spacing: 16) {
-                                    StatBadge(title: "Tracked", value: "\(stats.total)", color: paletteManager.color(at: 4))
-                                    StatBadge(title: "Due Today", value: "\(stats.dueToday)", color: paletteManager.color(at: 2))
-                                    StatBadge(title: "Done", value: "\(stats.completionRate)%", color: paletteManager.color(at: 1))
-                                }
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 12)
-                                .glassEffect(.regular.interactive(), in: .capsule)
-                                .padding(.horizontal)
-                                .padding(.top, 10)
-                            } else {
-                                HStack(spacing: 16) {
-                                    StatBadge(title: "Tracked", value: "\(stats.total)", color: paletteManager.color(at: 4))
-                                    StatBadge(title: "Due Today", value: "\(stats.dueToday)", color: paletteManager.color(at: 2))
-                                    StatBadge(title: "Done", value: "\(stats.completionRate)%", color: paletteManager.color(at: 1))
-                                }
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 12)
-                                .background(.ultraThinMaterial, in: .capsule)
-                                .padding(.horizontal)
-                                .padding(.top, 10)
                             }
-                        }
+                            .padding(.horizontal)
+                            .padding(.top, 12)
+                    } header: {
+                        // The glance cards double as the old
+                        // Upcoming/Analytics picker.
+                        StickyQuickGlanceHeader(
+                            title: "Revisions",
+                            items: quickGlanceItems,
+                            onTap: { item in
+                                switch item.id {
+                                case "upcoming": mlTab = .upcoming
+                                case "analytics": mlTab = .analytics
+                                case "atrisk": showingAtRisk = true
+                                default: break
+                                }
+                            }
+                        )
                     }
+                        }
+                        .padding(.bottom, 16)
+                    }
+                    .ignoresSafeArea(edges: .top)
                 }
             }
-            .navigationTitle("Revisions")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbarScrollMinimization()
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Menu {
-                        Button(action: { showMLInfoSheet = true }) {
-                            Label("How ML Scheduling Works", systemImage: "brain.head.profile")
-                        }
-
-                        Button(action: { showDailyLimitSheet = true }) {
-                            Label("Daily Revision Limit", systemImage: "slider.horizontal.3")
-                        }
-
-                        Button(action: { Task { await toggleNotifications() } }) {
-                            Label(
-                                notificationsEnabled ? "Disable Notifications" : "Enable Notifications",
-                                systemImage: notificationsEnabled ? "bell.slash.fill" : "bell.fill"
-                            )
-                        }
-                        
-                        Button(action: { Task { await scheduleAllNotifications() } }) {
-                            Label("Reschedule All Notifications", systemImage: "arrow.clockwise")
-                        }
-
-                        if isExamModeActive {
-                            Button(action: { Task { await resumeRevisions(backlogDays: 3) } }) {
-                                Label("Stop Exam Mode", systemImage: "play.circle.fill")
-                            }
-                        } else {
-                            Button(action: { Task { await pauseRevisions(days: 365) } }) {
-                                Label("Exam Mode", systemImage: "graduationcap.fill")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable { await loadData() }
+            // The system spinner sits behind the sticky header; show ours.
+            .traverseRefreshLoader(
+                isRefreshing: isLoading,
+                topInset: ScreenInsets.top + quickGlanceHeaderHeight
+            )
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMLInfoSheet) {
             MLSchedulingInfoSheet()
+        }
+        .sheet(isPresented: $showingAtRisk) {
+            AllAtRiskProblemsSheet(items: analytics?.retentionHeatmap ?? [])
+        }
+        .sheet(isPresented: $showingFreezeShop) {
+            FreezeShopSheet()
+                .environmentObject(authViewModel)
+                .presentationDetents([.large])
         }
         .sheet(isPresented: $showDailyLimitSheet) {
             DailyReviewLimitSheet(
@@ -267,6 +273,52 @@ struct RevisionsView: View {
         }
     }
     
+    // MARK: - Quick-glance bar items
+
+    /// Live numbers for the three cards. Tapping Upcoming/Analytics switches
+    /// the section below; At Risk opens the full list. No selection highlight
+    /// — the section content itself shows what is on screen.
+    private var quickGlanceItems: [QuickGlanceItem] {
+        [
+            QuickGlanceItem(
+                id: "upcoming",
+                systemImage: "calendar",
+                value: "\(stats?.dueToday ?? 0)",
+                label: "Due Today",
+                tintIndex: 2
+            ),
+            QuickGlanceItem(
+                id: "analytics",
+                systemImage: "chart.line.uptrend.xyaxis",
+                value: averageRetrievabilityPercent,
+                label: "Avg Retention",
+                tintIndex: 3,
+                progress: analytics.map { $0.overview.averageRetrievability }
+            ),
+            QuickGlanceItem(
+                id: "atrisk",
+                systemImage: "exclamationmark.triangle.fill",
+                value: "\(atRiskCount)",
+                label: "At Risk",
+                tintIndex: 0,
+                badge: atRiskCount > 0 ? atRiskCount : nil
+            )
+        ]
+    }
+
+    private var averageRetrievabilityPercent: String {
+        guard let analytics else { return "—" }
+        return String(format: "%.0f%%", analytics.overview.averageRetrievability * 100)
+    }
+
+    /// Same threshold the retention risk card uses for its warning colors:
+    /// below 0.7 retrievability a problem is drifting toward the forgetting
+    /// curve's steep end.
+    private var atRiskCount: Int {
+        guard let heatmap = analytics?.retentionHeatmap else { return 0 }
+        return heatmap.filter { $0.retrievability < 0.7 }.count
+    }
+
     private func loadData() async {
         loadTask?.cancel()
         

@@ -27,36 +27,10 @@ struct ProfileEditView: View {
                     }
                 }
                 
-                Section("Theme Preferences") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Shade Tone")
-                                .font(.body)
-                            
-                            Spacer()
-                            
-                            Text(vibrancyLabel)
-                                .font(.subheadline)
-                                .fontWeight(.bold)
-                                .foregroundStyle(paletteManager.selectedPalette.primary)
-                        }
-                        
-                        HStack(spacing: 12) {
-                            Text("Pastel")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            
-                            Slider(value: $paletteManager.vibrancy, in: 0.0...1.0)
-                                .tint(paletteManager.selectedPalette.primary)
-                            
-                            Text("Bright")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                
+                // NOTE: The old "Theme Preferences" section (vibrancy/pastel
+                // slider) moved to Settings → Personalization — it is a theme
+                // control, not profile data.
+
                 Section {
                     // Error/Success Messages
                     if let error = errorMessage {
@@ -109,16 +83,6 @@ struct ProfileEditView: View {
             .onAppear {
                 loadUserData()
             }
-        }
-    }
-    
-    private var vibrancyLabel: String {
-        if paletteManager.vibrancy < 0.35 {
-            return "Pastel"
-        } else if paletteManager.vibrancy < 0.70 {
-            return "Balanced"
-        } else {
-            return "Bright"
         }
     }
     

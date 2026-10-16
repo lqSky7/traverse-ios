@@ -164,6 +164,7 @@ struct FriendsView: View {
     @StateObject private var viewModel = FriendsViewModel()
     @StateObject private var streakRequestsViewModel = FriendStreakRequestsViewModel()
     @StateObject private var paletteManager = ColorPaletteManager.shared
+    @EnvironmentObject var authViewModel: AuthViewModel
     @State private var showingRequests = false
     @State private var showingSearch = false
     @State private var showingQRSheet = false
@@ -188,79 +189,38 @@ struct FriendsView: View {
     
     var body: some View {
         NavigationStack {
-            Group {
-                if let error = viewModel.errorMessage {
-                    VStack(spacing: 16) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 48))
-                            .foregroundStyle(.secondary)
-                        Text(error)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Button("Retry") {
-                            Task {
-                                await viewModel.loadFriends()
-                                await viewModel.loadRequests()
-                            }
+            ScrollViewReader { proxy in
+                Group {
+                    if viewModel.errorMessage != nil {
+                        VStack(spacing: 0) {
+                            friendsFallbackHeader
+                            errorContent
                         }
-                        .buttonStyle(.bordered)
+                        .ignoresSafeArea(edges: .top)
+                    } else if viewModel.friends.isEmpty {
+                        VStack(spacing: 0) {
+                            friendsFallbackHeader
+                            EmptyFriendsView()
+                        }
+                        .ignoresSafeArea(edges: .top)
+                    } else {
+                        friendsList(proxy)
                     }
-                    .padding()
-                } else if viewModel.friends.isEmpty {
-                    EmptyFriendsView()
-                } else {
-                    friendsList
                 }
-            }
-            .navigationTitle("Friends")
-            .toolbarScrollMinimization()
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingRequests = true
-                    } label: {
-                        // One entry point for both kinds of request.
-                        //
-                        // This used to be two icons side by side — a flame and a person-clock — and
-                        // they did not line up. `flame.circle` and
-                        // `person.crop.circle.badge.clock` have different intrinsic sizes, and each
-                        // badge was placed with a raw `.offset` measured from its own glyph's
-                        // bounds, so the two dots sat at different heights. One icon was tinted with
-                        // the palette and the other was left at the default accent, so they did not
-                        // read as a pair either. Both problems disappear with only one of them.
-                        //
-                        // The badge itself now matches the notification bell on Home: palette
-                        // colour rather than a hardcoded red, black text, and a 9+ cap.
-                        Image(systemName: "person.crop.circle.badge.clock")
-                            .overlay(alignment: .topTrailing) {
-                                if pendingRequestCount > 0 {
-                                    Text(pendingRequestCount > 9 ? "9+" : "\(pendingRequestCount)")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(.black)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1.5)
-                                        .background(Capsule().fill(paletteManager.color(at: 0)))
-                                        .offset(x: 9, y: -7)
-                                }
-                            }
-                    }
-                    .accessibilityLabel(
-                        pendingRequestCount > 0
-                            ? "Requests, \(pendingRequestCount) waiting"
-                            : "Requests"
-                    )
+                // The list case pins its header INSIDE the scroll view (see
+                // friendsList) so the feed scrolls beneath the blur. The
+                // fallback states above carry a static header instead.
+                .toolbar(.hidden, for: .navigationBar)
+                // The search and QR entry points belong to the list, not to the tab.
+                // As a bottom inset they push the list up instead of floating over
+                // the last row, and because they are attached here they vanish the
+                // moment you push into a profile — previously they hovered above
+                // every screen in the tab, including ones they have nothing to do
+                // with.
+                .safeAreaInset(edge: .bottom) {
+                    searchBar
                 }
-            }
-            // The search and QR entry points belong to the list, not to the tab.
-            // As a bottom inset they push the list up instead of floating over
-            // the last row, and because they are attached here they vanish the
-            // moment you push into a profile — previously they hovered above
-            // every screen in the tab, including ones they have nothing to do
-            // with.
-            .safeAreaInset(edge: .bottom) {
-                searchBar
-            }
-            .refreshable {
+                .refreshable {
                 // Use Task to prevent early cancellation from pull-to-refresh gesture
                 await Task {
                     await viewModel.loadFriends(force: true)
@@ -268,6 +228,11 @@ struct FriendsView: View {
                     await viewModel.loadFriendStreaks(force: true)
                 }.value
             }
+            // The system spinner sits behind the sticky header; show ours.
+            .traverseRefreshLoader(
+                isRefreshing: viewModel.isLoading,
+                topInset: ScreenInsets.top + quickGlanceHeaderHeight
+            )
             .sheet(isPresented: $showingRequests) {
                 RequestsView(
                     friendsViewModel: viewModel,
@@ -309,6 +274,7 @@ struct FriendsView: View {
                 if let error = viewModel.errorMessage {
                     Text(error)
                 }
+            }
             }
         }
         .preferredColorScheme(.dark)
@@ -357,13 +323,16 @@ struct FriendsView: View {
         .padding(.bottom, 8)
     }
     
-    private var friendsList: some View {
+    private func friendsList(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
-            VStack(spacing: 20) {
-                // Leaderboard Section
-                if !leaderboard.isEmpty {
-                    LeaderboardSection(leaderboard: leaderboard, paletteManager: paletteManager)
-                }
+            LazyVStack(spacing: 20, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    Group {
+                        // Leaderboard Section
+                        if !leaderboard.isEmpty {
+                            LeaderboardSection(leaderboard: leaderboard, paletteManager: paletteManager)
+                                .id(leaderboardAnchor)
+                        }
                 
                 // All Friends Section Header
                 HStack {
@@ -401,12 +370,155 @@ struct FriendsView: View {
                         }
                     }
                 }
+                    }
+                    .padding(.horizontal)
+                } header: {
+                    friendsHeader(proxy)
+                }
             }
-            .padding()
+            .padding(.bottom, 16)
         }
+        // Reach the very top edge so the header's blur covers the status bar
+        // strip instead of leaving a gap for iOS's own background.
+        .ignoresSafeArea(edges: .top)
         .navigationDestination(for: String.self) { username in
             UserProfileView(username: username)
         }
+    }
+
+    /// Static title row for the states without a list (error / no friends):
+    /// just the title and the requests button, no cards to pin.
+    private var friendsFallbackHeader: some View {
+        StickyQuickGlanceHeader(
+            title: "Friends",
+            items: [],
+            actions: {
+                Button {
+                    showingRequests = true
+                } label: {
+                    Image(systemName: "person.crop.circle.badge.clock")
+                        .font(.system(size: 19, weight: .medium))
+                }
+                .accessibilityLabel(
+                    pendingRequestCount > 0
+                        ? "Requests, \(pendingRequestCount) waiting"
+                        : "Requests"
+                )
+            }
+        )
+    }
+
+    private var errorContent: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+            if let error = viewModel.errorMessage {
+                Text(error)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button("Retry") {
+                Task {
+                    await viewModel.loadFriends()
+                    await viewModel.loadRequests()
+                }
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
+    }
+
+    // MARK: - Sticky header
+
+    private let leaderboardAnchor = "friends-leaderboard"
+
+    /// Title row + the four quick-glance cards, pinned. The ScrollViewReader
+    /// proxy lives in the body, so the rank card can scroll the list to the
+    /// leaderboard section.
+    private func friendsHeader(_ proxy: ScrollViewProxy) -> some View {
+        StickyQuickGlanceHeader(
+            title: "Friends",
+            items: viewModel.friends.isEmpty ? [] : friendsGlanceItems,
+            onTap: { item in
+                switch item.id {
+                case "requests":
+                    showingRequests = true
+                case "rank":
+                    withAnimation {
+                        proxy.scrollTo(leaderboardAnchor, anchor: .top)
+                    }
+                case "add":
+                    showingSearch = true
+                case "qr":
+                    showingQRSheet = true
+                default:
+                    break
+                }
+            },
+            actions: {
+                // With no friends there are no cards, so requests keep a
+                // tappable entry point in the title row.
+                if viewModel.friends.isEmpty {
+                    Button {
+                        showingRequests = true
+                    } label: {
+                        Image(systemName: "person.crop.circle.badge.clock")
+                            .font(.system(size: 19, weight: .medium))
+                    }
+                    .accessibilityLabel(
+                        pendingRequestCount > 0
+                            ? "Requests, \(pendingRequestCount) waiting"
+                            : "Requests"
+                    )
+                }
+            }
+        )
+    }
+
+    private var friendsGlanceItems: [QuickGlanceItem] {
+        [
+            QuickGlanceItem(
+                id: "requests",
+                systemImage: "person.crop.circle.badge.clock",
+                value: "\(pendingRequestCount)",
+                label: "Requests",
+                tintIndex: 1,
+                badge: pendingRequestCount
+            ),
+            QuickGlanceItem(
+                id: "rank",
+                systemImage: "trophy.fill",
+                value: myRank.map { "#\($0)" } ?? "—",
+                label: "Your Rank",
+                tintIndex: 0
+            ),
+            QuickGlanceItem(
+                id: "add",
+                systemImage: "person.badge.plus",
+                value: "Add",
+                label: "Find Friends",
+                tintIndex: 2
+            ),
+            QuickGlanceItem(
+                id: "qr",
+                systemImage: "qrcode",
+                value: "QR",
+                label: "My Code",
+                tintIndex: 3
+            )
+        ]
+    }
+
+    /// Where the signed-in user sits in the friends ranking, using the same
+    /// weighted score the leaderboard section uses (streak weighs more).
+    private var myRank: Int? {
+        guard let username = authViewModel.currentUser?.username else { return nil }
+        let sorted = viewModel.friends.sorted {
+            ($0.currentStreak * 10 + $0.totalXp / 100) > ($1.currentStreak * 10 + $1.totalXp / 100)
+        }
+        return sorted.firstIndex { $0.username == username }.map { $0 + 1 }
     }
 }
 
