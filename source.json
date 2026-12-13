@@ -1,0 +1,28 @@
+{
+  "name": "Traverse",
+  "identifier": "com.ca5eelo.traverse.source",
+  "sourceURL": "https://raw.githubusercontent.com/lqSky7/traverse-ios/main/source.json",
+  "apps": [
+    {
+      "name": "Traverse",
+      "bundleIdentifier": "com.ca5eelo.traverse",
+      "developerName": "Traverse",
+      "localizedDescription": "Spaced repetition and DSA mastery tracker synced with LeetCode, NeetCode, and GeeksforGeeks.",
+      "iconURL": "https://traverses.in/logo512.png",
+      "tintColor": "#5C9CFF",
+      "versions": [
+        {
+          "version": "1.2.127",
+          "date": "2026-12-07",
+          "localizedDescription": "Traverse ios 1.2.127\n\n\n\n\nUnsigned IPA: sign this app with your own Apple certificate and provisioning profile before installing.",
+          "downloadURL": "https://github.com/lqSky7/traverse-ios/releases/download/V1.2.127-build.7/Traverse-unsigned.ipa",
+          "size": 35450286
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ]
+}
